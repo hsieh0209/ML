@@ -1,0 +1,1002 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="referrer" content="no-referrer">
+    <title>苗栗燈會基地台部署監控</title>
+    
+    <!-- Leaflet CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <!-- SheetJS -->
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: "Inter", "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", -apple-system, BlinkMacSystemFont, sans-serif;
+            font-size: 14px;
+            line-height: 1.5;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            background-color: #1e1e2d;
+            color: #e4e4ed;
+            overflow: hidden;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        .num-tabular {
+            font-variant-numeric: tabular-nums;
+        }
+        
+        /* 頁首 */
+        header {
+            background-color: #151521;
+            color: #fff;
+            padding: 10px 20px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+            border-bottom: 1px solid #2b2b40;
+            z-index: 1000;
+        }
+        header h1 {
+            font-size: 17px;
+            font-weight: 700;
+            letter-spacing: 0.3px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+        .btn-group {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .upload-btn {
+            background: #2563eb;
+            color: #fff;
+            padding: 5px 11px;
+            border-radius: 6px;
+            font-size: 12.5px;
+            cursor: pointer;
+            font-weight: 600;
+            border: none;
+            transition: background-color 0.2s ease;
+        }
+        .upload-btn:hover { background: #1d4ed8; }
+        .reload-btn {
+            background: #2b2b40;
+            color: #e2e8f0;
+            border: 1px solid #3f3f5e;
+            padding: 5px 10px;
+            border-radius: 6px;
+            font-size: 12.5px;
+            cursor: pointer;
+            font-weight: 600;
+            transition: 0.2s;
+        }
+        .reload-btn:hover { background: #3b3b54; color: #fff; }
+        #fileStatus {
+            font-size: 12.5px;
+            color: #9ca3af;
+            font-weight: 400;
+        }
+
+        .stats-bar { display: flex; gap: 10px; font-size: 12.5px; flex-shrink: 0; }
+        .stat-item {
+            background: #252538;
+            border: 1px solid #32324c;
+            padding: 5px 11px;
+            border-radius: 6px;
+            color: #d1d5db;
+        }
+        .stat-item span { font-weight: 700; color: #3699ff; margin-left: 2px; }
+
+        /* 主容器 */
+        .main-container { flex: 1; display: flex; position: relative; }
+        .main-container.drag-over { outline: 3px dashed #3699ff; outline-offset: -6px; }
+        #map { flex: 1; height: 100%; z-index: 1; background: #151521; }
+
+        /* 左上角分類與篩選面板 */
+        .control-panel {
+            position: absolute;
+            top: 14px;
+            left: 54px;
+            z-index: 500;
+            background: rgba(21, 21, 33, 0.94);
+            backdrop-filter: blur(8px);
+            border: 1px solid #32324c;
+            padding: 8px 10px;
+            border-radius: 8px;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            max-width: 560px;
+            box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+        }
+        .filter-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+        .filter-label {
+            font-size: 12px;
+            color: #cbd5e1;
+            font-weight: 600;
+        }
+        .control-panel select {
+            background: #1e1e2d;
+            border: 1px solid #3d3d5c;
+            color: #f3f4f6;
+            padding: 5px 8px;
+            border-radius: 5px;
+            font-size: 12.5px;
+            outline: none;
+            cursor: pointer;
+        }
+        .category-legend {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px 10px;
+            padding-top: 4px;
+            border-top: 1px solid #2b2b40;
+            font-size: 11.5px;
+            color: #d1d5db;
+        }
+        .legend-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+        }
+        .legend-dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            display: inline-block;
+            border: 1px solid rgba(255, 255, 255, 0.75);
+        }
+
+        /* 自訂彩色圖釘 */
+        .custom-pin-icon {
+            background: transparent;
+            border: none;
+        }
+
+        /* 浮動式詳細資訊面板（可展開 / 縮小） */
+        .floating-drawer {
+            position: absolute;
+            top: 15px;
+            right: 15px;
+            width: 390px;
+            max-height: calc(100vh - 86px);
+            background: rgba(21, 21, 33, 0.96);
+            backdrop-filter: blur(10px);
+            border: 1px solid #363654;
+            border-radius: 10px;
+            display: flex;
+            flex-direction: column;
+            z-index: 600;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+            transition: width 0.22s ease, max-height 0.22s ease;
+        }
+        .floating-drawer.collapsed {
+            width: 240px;
+            max-height: 46px;
+            overflow: hidden;
+        }
+        .floating-drawer.collapsed .drawer-content {
+            display: none;
+        }
+        .drawer-header {
+            padding: 11px 14px;
+            background: #1a1a29;
+            border-bottom: 1px solid #2b2b40;
+            font-size: 14px;
+            font-weight: 700;
+            color: #60a5fa;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            cursor: pointer;
+            user-select: none;
+        }
+        .toggle-btn {
+            background: #2b2b40;
+            color: #e5e7eb;
+            border: 1px solid #3f3f5e;
+            border-radius: 5px;
+            padding: 2px 9px;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .toggle-btn:hover {
+            background: #3699ff;
+            border-color: #3699ff;
+            color: #fff;
+        }
+        .drawer-content {
+            padding: 14px 16px;
+            flex: 1;
+            overflow-y: auto;
+            font-size: 13px;
+            line-height: 1.55;
+        }
+
+        .site-heading-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            gap: 8px;
+            margin-bottom: 8px;
+        }
+        .site-title {
+            font-size: 16px;
+            font-weight: 700;
+            color: #60a5fa;
+        }
+        .site-style-tag {
+            font-size: 13px;
+            font-weight: 500;
+            color: #cbd5e1;
+            margin-left: 4px;
+        }
+        .site-ran-badge {
+            background: #2b2b40;
+            border: 1px solid #3c3c58;
+            color: #e2e8f0;
+            padding: 2px 8px;
+            border-radius: 5px;
+            font-size: 12px;
+            font-weight: 600;
+            white-space: nowrap;
+        }
+        .site-owner {
+            font-size: 13px;
+            color: #d1d5db;
+            margin-bottom: 10px;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        /* 浮動視窗 Popup 樣式 */
+        .leaflet-popup-content-wrapper {
+            background: #1a1a29;
+            color: #e4e4ed;
+            border-radius: 8px;
+            border: 1px solid #363654;
+            box-shadow: 0 6px 20px rgba(0, 0, 0, 0.6);
+        }
+        .leaflet-popup-tip { background: #1a1a29; }
+        .popup-box {
+            min-width: 276px;
+            font-family: "Inter", "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+            font-size: 13px;
+            line-height: 1.5;
+        }
+        .popup-title {
+            font-size: 15px;
+            font-weight: 700;
+            color: #60a5fa;
+            border-bottom: 1px solid #2b2b40;
+            padding-bottom: 6px;
+            margin-bottom: 8px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
+        }
+        
+        /* 四大進度條與備註樣式 */
+        .prog-row {
+            margin-bottom: 8px;
+            background: #1e1e2d;
+            padding: 7px 9px;
+            border-radius: 6px;
+            border: 1px solid #2b2b40;
+        }
+        .prog-row:last-child { margin-bottom: 0; }
+        .prog-label {
+            display: flex;
+            justify-content: space-between;
+            font-size: 12.5px;
+            margin-bottom: 4px;
+            color: #d1d5db;
+            font-weight: 600;
+        }
+        .prog-track {
+            height: 6px;
+            background: #2b2b40;
+            border-radius: 4px;
+            overflow: hidden;
+            margin-bottom: 4px;
+        }
+        .prog-fill { height: 100%; border-radius: 4px; transition: width 0.3s ease; }
+        .prog-note {
+            font-size: 11.5px;
+            color: #9ca3af;
+            line-height: 1.4;
+        }
+        
+        .c-power { background: #f64e60; }  
+        .c-fiber { background: #8950fc; }  
+        .c-eng   { background: #ffa800; }  
+        .c-onair { background: #1bc5bd; }  
+
+        /* 右側明細各卡片區塊 */
+        .config-box {
+            background: #1a1a29;
+            border: 1px solid #2e2e46;
+            padding: 9px 11px;
+            border-radius: 7px;
+            margin-bottom: 9px;
+            font-size: 12.5px;
+            line-height: 1.65;
+            color: #cbd5e1;
+        }
+        .cran-box {
+            background: rgba(54, 153, 255, 0.1);
+            border: 1px solid rgba(54, 153, 255, 0.32);
+            padding: 9px 11px;
+            border-radius: 7px;
+            margin-bottom: 9px;
+            font-size: 12.5px;
+            line-height: 1.65;
+            color: #93c5fd;
+        }
+        .power-box {
+            background: rgba(246, 78, 96, 0.08);
+            border: 1px solid rgba(246, 78, 96, 0.28);
+            padding: 9px 11px;
+            border-radius: 7px;
+            margin-bottom: 9px;
+            font-size: 12.5px;
+            line-height: 1.65;
+            color: #fca5a5;
+        }
+        .sys-box {
+            background: rgba(27, 197, 189, 0.08);
+            border: 1px solid rgba(27, 197, 189, 0.28);
+            padding: 9px 11px;
+            border-radius: 7px;
+            margin-bottom: 4px;
+            font-size: 12.5px;
+            line-height: 1.65;
+            color: #99f6e4;
+        }
+        .section-heading {
+            font-size: 13px;
+            font-weight: 700;
+            margin-bottom: 4px;
+        }
+        .detail-val {
+            color: #f3f4f6;
+            font-size: 12.5px;
+            font-weight: 400;
+        }
+        .type-badge {
+            padding: 2px 8px;
+            border-radius: 4px;
+            font-size: 11px;
+            font-weight: 700;
+            color: #111;
+        }
+    </style>
+</head>
+<body>
+
+    <header>
+        <h1>
+            📡 苗栗燈會基地台部署監控
+            <div class="btn-group">
+                <button class="reload-btn" type="button" onclick="loadRemoteExcel(false)" title="重新讀取最新的 sites_data.xlsx">🔄 重新整理資料</button>
+                <label class="upload-btn">
+                    📂 本機選檔 (.xlsx)
+                    <input type="file" id="excelFileInput" accept=".xlsx, .xls" style="display:none;" onchange="handleFileUpload(event)">
+                </label>
+            </div>
+            <span id="fileStatus">⏳ 正在自動載入 sites_data.xlsx ...</span>
+        </h1>
+        <div class="stats-bar num-tabular">
+            <div class="stat-item">臨時台總數：<span id="stat-total">0</span></div>
+            <div class="stat-item">已開台：<span id="stat-onair" style="color:#1bc5bd;">0</span></div>
+            <div class="stat-item">扇形總數：<span id="stat-sectors" style="color:#facc15;">0</span></div>
+        </div>
+    </header>
+
+    <div class="main-container" id="dropZone">
+        <!-- 左上角分類與篩選面板 -->
+        <div class="control-panel" id="controlPanel">
+            <div class="filter-row">
+                <span class="filter-label">🎨 點位顯示：</span>
+                <select id="categoryMode" onchange="handleCategoryModeChange()">
+                    <option value="all_blue">全部顯示（單色藍）</option>
+                    <option value="owner" selected>依負責人分色</option>
+                    <option value="ran">依 RAN 分類</option>
+                    <option value="style">依樣式（美化）分類</option>
+                    <option value="power">依電力來源分類</option>
+                </select>
+                <select id="subFilter" onchange="applyFilter()">
+                    <option value="__ALL__">全部項目</option>
+                </select>
+            </div>
+            <div class="category-legend" id="categoryLegend" style="display:none;"></div>
+        </div>
+
+        <div id="map"></div>
+
+        <!-- 浮動可收合面板 -->
+        <div class="floating-drawer" id="floatingDrawer">
+            <div class="drawer-header" onclick="toggleDrawer()">
+                <span>📋 站台設備明細</span>
+                <button class="toggle-btn" id="toggleBtn" type="button">− 縮小</button>
+            </div>
+            <div class="drawer-content" id="drawerContent">
+                <p style="color: #9ca3af; text-align: center; margin-top: 24px; line-height: 1.65; font-size: 13px;">
+                    點擊地圖上的<b>站台圖釘</b>或<b>扇形範圍</b><br>即可檢視該站台進度與設備明細。
+                </p>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script>
+        // 放在 GitHub Pages（或同層資料夾）的預設 Excel 檔名
+        const REMOTE_EXCEL_FILENAME = 'sites_data.xlsx';
+
+        let sitesList = [];
+        let sectorsList = [];
+        let isDrawerCollapsed = false;
+
+        let categoryColorMaps = {
+            owner: {},
+            ran: {},
+            style: {},
+            power: {}
+        };
+
+        let categoryValueLists = {
+            owner: [],
+            ran: [],
+            style: [],
+            power: []
+        };
+
+        const DEFAULT_BLUE_COLOR = '#2563eb';
+
+        const CATEGORY_PALETTE = [
+            '#2563eb', // 藍
+            '#16a34a', // 綠
+            '#ea580c', // 橘
+            '#9333ea', // 紫
+            '#db2777', // 桃紅
+            '#0891b2', // 青
+            '#ca8a04', // 深黃
+            '#dc2626', // 紅
+            '#4f46e5', // 靛藍
+            '#0d9488'  // 藍綠
+        ];
+
+        const TYPE_COLOR_MAP = {
+            '5G':  { fill: '#facc15', stroke: '#eab308', textColor: '#111' },
+            'R3':  { fill: '#a855f7', stroke: '#9333ea', textColor: '#fff' },
+            '3B':  { fill: '#ef4444', stroke: '#dc2626', textColor: '#fff' },
+            '2P':  { fill: '#3b82f6', stroke: '#2563eb', textColor: '#fff' },
+            '3B+': { fill: '#22c55e', stroke: '#16a34a', textColor: '#111' }
+        };
+
+        function getSectorColor(typeStr) {
+            let key = String(typeStr || '').trim().toUpperCase();
+            return TYPE_COLOR_MAP[key] || { fill: '#94a3b8', stroke: '#64748b', textColor: '#fff' };
+        }
+
+        function getSiteCategoryValue(site, mode) {
+            if (mode === 'owner') {
+                return safeText(site.owner, '未指派');
+            }
+            if (mode === 'ran') {
+                return safeText(site.id, '未指定 RAN');
+            }
+            if (mode === 'style') {
+                return safeText(site.typec, '未指定樣式');
+            }
+            if (mode === 'power') {
+                const mainPower = Array.isArray(site.power) && site.power.length > 0 ? site.power[0] : '';
+                return safeText(mainPower, '未指定電力來源');
+            }
+            return '';
+        }
+
+        function getModeLabel(mode) {
+            const labels = {
+                owner: '負責人',
+                ran: 'RAN',
+                style: '樣式',
+                power: '電力來源'
+            };
+            return labels[mode] || '項目';
+        }
+
+        function buildAllCategories(sites) {
+            const modes = ['owner', 'ran', 'style', 'power'];
+            modes.forEach(mode => {
+                const colorMap = {};
+                const uniqueVals = [];
+                sites.forEach(s => {
+                    const val = getSiteCategoryValue(s, mode);
+                    if (!uniqueVals.includes(val)) {
+                        uniqueVals.push(val);
+                    }
+                });
+                uniqueVals.forEach((val, idx) => {
+                    colorMap[val] = CATEGORY_PALETTE[idx % CATEGORY_PALETTE.length];
+                });
+                categoryValueLists[mode] = uniqueVals;
+                categoryColorMaps[mode] = colorMap;
+            });
+
+            refreshSubFilterOptions(true);
+            updateLegendVisibility();
+        }
+
+        function refreshSubFilterOptions(keepPreviousIfValid = false) {
+            const mode = document.getElementById('categoryMode').value;
+            const subSelect = document.getElementById('subFilter');
+            const prevVal = keepPreviousIfValid ? subSelect.value : '__ALL__';
+
+            if (mode === 'all_blue') {
+                subSelect.innerHTML = `<option value="__ALL__">全部點位</option>`;
+                subSelect.value = '__ALL__';
+                return;
+            }
+
+            const vals = categoryValueLists[mode] || [];
+            const modeName = getModeLabel(mode);
+            subSelect.innerHTML = `<option value="__ALL__">全部${modeName} (${vals.length})</option>` +
+                vals.map(v => `<option value="${escapeHtml(v)}">${escapeHtml(v)}</option>`).join('');
+
+            if (keepPreviousIfValid && vals.includes(prevVal)) {
+                subSelect.value = prevVal;
+            } else {
+                subSelect.value = '__ALL__';
+            }
+        }
+
+        function updateLegendVisibility() {
+            const mode = document.getElementById('categoryMode').value;
+            const legendEl = document.getElementById('categoryLegend');
+            const vals = categoryValueLists[mode] || [];
+            const mapObj = categoryColorMaps[mode] || {};
+
+            if (mode === 'all_blue' || vals.length === 0) {
+                legendEl.style.display = 'none';
+                legendEl.innerHTML = '';
+                return;
+            }
+
+            legendEl.style.display = 'flex';
+            legendEl.innerHTML = vals.map(val => {
+                const color = mapObj[val] || DEFAULT_BLUE_COLOR;
+                return `<span class="legend-chip"><span class="legend-dot" style="background:${color};"></span>${escapeHtml(val)}</span>`;
+            }).join('');
+        }
+
+        function getSitePinColor(site) {
+            const mode = document.getElementById('categoryMode').value;
+            if (mode === 'all_blue') {
+                return DEFAULT_BLUE_COLOR;
+            }
+            const val = getSiteCategoryValue(site, mode);
+            return (categoryColorMaps[mode] && categoryColorMaps[mode][val]) || DEFAULT_BLUE_COLOR;
+        }
+
+        function createColoredPinIcon(color) {
+            return L.divIcon({
+                className: 'custom-pin-icon',
+                html: `
+                    <svg width="28" height="38" viewBox="0 0 28 38" xmlns="http://www.w3.org/2000/svg">
+                        <path d="M14 1C7.373 1 2 6.373 2 13c0 9.25 12 23.5 12 23.5S26 22.25 26 13C26 6.373 20.627 1 14 1z"
+                              fill="${color}" stroke="#ffffff" stroke-width="2"/>
+                        <circle cx="14" cy="13" r="5.2" fill="#ffffff"/>
+                    </svg>
+                `,
+                iconSize: [28, 38],
+                iconAnchor: [14, 37],
+                popupAnchor: [0, -34]
+            });
+        }
+
+        function escapeHtml(str) {
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+
+        function safeText(val, fallback = '') {
+            if (val === undefined || val === null) return fallback;
+            const str = String(val).trim();
+            return str || fallback;
+        }
+
+        function formatMultiText(val, fallback = '無') {
+            if (Array.isArray(val)) {
+                const items = val.map(v => String(v).trim()).filter(Boolean);
+                return items.length ? items.join('、') : fallback;
+            }
+            return safeText(val, fallback);
+        }
+
+        function handleCategoryModeChange() {
+            refreshSubFilterOptions(false);
+            updateLegendVisibility();
+            applyFilter();
+        }
+
+        function applyFilter() {
+            const mode = document.getElementById('categoryMode').value;
+            const selectedVal = document.getElementById('subFilter').value;
+
+            if (mode === 'all_blue' || selectedVal === '__ALL__') {
+                renderAll(sitesList, sectorsList);
+                return;
+            }
+
+            const filteredSites = sitesList.filter(s => getSiteCategoryValue(s, mode) === selectedVal);
+            const matchedNames = new Set(filteredSites.map(s => s.name).filter(Boolean));
+            const filteredSectors = sectorsList.filter(sec => {
+                if (matchedNames.size === 0) return false;
+                for (const sName of matchedNames) {
+                    if (sec.name.includes(sName)) return true;
+                }
+                return filteredSites.some(s => Math.abs(s.lat - sec.lat) < 0.0001 && Math.abs(s.lon - sec.lon) < 0.0001);
+            });
+
+            renderAll(filteredSites, filteredSectors);
+        }
+
+        function toggleDrawer() {
+            isDrawerCollapsed = !isDrawerCollapsed;
+            const drawer = document.getElementById('floatingDrawer');
+            const btn = document.getElementById('toggleBtn');
+            if (isDrawerCollapsed) {
+                drawer.classList.add('collapsed');
+                btn.innerText = '＋ 展開';
+            } else {
+                drawer.classList.remove('collapsed');
+                btn.innerText = '− 縮小';
+            }
+        }
+
+        function expandDrawerIfCollapsed() {
+            if (isDrawerCollapsed) {
+                toggleDrawer();
+            }
+        }
+
+        let map = L.map('map', { center: [24.565, 120.825], zoom: 16 });
+        let baseMaps = {
+            "Google 街道圖": L.tileLayer('https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}', { maxZoom: 20 }),
+            "Google 衛星圖": L.tileLayer('https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', { maxZoom: 20 })
+        };
+        baseMaps["Google 街道圖"].addTo(map);
+        L.control.layers(baseMaps).addTo(map);
+
+        let sectorLayerGroup = L.layerGroup().addTo(map);
+        let siteLayerGroup = L.layerGroup().addTo(map);
+
+        let dropZone = document.getElementById('dropZone');
+        dropZone.addEventListener('dragover', e => {
+            e.preventDefault();
+            dropZone.classList.add('drag-over');
+        });
+        dropZone.addEventListener('dragleave', () => {
+            dropZone.classList.remove('drag-over');
+        });
+        dropZone.addEventListener('drop', e => {
+            e.preventDefault();
+            dropZone.classList.remove('drag-over');
+            if (e.dataTransfer.files.length) {
+                parseExcelFile(e.dataTransfer.files[0]);
+            }
+        });
+
+        function handleFileUpload(event) {
+            if (event.target.files.length) {
+                parseExcelFile(event.target.files[0]);
+                event.target.value = '';
+            }
+        }
+
+        function processWorkbookBuffer(arrayBuffer, sourceLabel, fitMapBounds = true) {
+            const statusEl = document.getElementById('fileStatus');
+            try {
+                let data = new Uint8Array(arrayBuffer);
+                let workbook = XLSX.read(data, { type: 'array' });
+
+                // 工作表 1：扇形規劃
+                let sheet1 = workbook.Sheets[workbook.SheetNames[0]];
+                let rawSectors = XLSX.utils.sheet_to_json(sheet1);
+                sectorsList = rawSectors.map(r => ({
+                    name: safeText(r.name, '未命名扇區'),
+                    lat: parseFloat(r.lat),
+                    lon: parseFloat(r.lon !== undefined ? r.lon : r.lng),
+                    radius_m: parseFloat(r.radius_m || 350),
+                    center_azimuth: parseFloat(r.center_azimuth || 0),
+                    beamwidth: parseFloat(r.beamwidth || 65),
+                    type: safeText(r.type)
+                })).filter(s => !isNaN(s.lat) && !isNaN(s.lon));
+
+                // 工作表 2：臨時台進度
+                if (workbook.SheetNames.length >= 2) {
+                    let sheet2 = workbook.Sheets[workbook.SheetNames[1]];
+                    let rawSites = XLSX.utils.sheet_to_json(sheet2);
+                    sitesList = rawSites.map(r => ({
+                        id: safeText(r.RAN || r.ran || r['ID'] || r['id']),
+                        name: safeText(r.name || r['臨時台'], '未命名站台'),
+                        typec: safeText(r['樣式'] || r['美化'] || r['站台樣式'] || r['型式'] || r.style),
+                        lat: parseFloat(r.lat !== undefined ? r.lat : r['緯度']),
+                        lon: parseFloat(r.lng !== undefined ? r.lng : (r.lon !== undefined ? r.lon : r['經度'])),
+                        owner: safeText(r.owner || r['負責人'], '未指派'),
+
+                        powerProgress: parseInt(r.powerProgress || r['電力進度'] || 0, 10) || 0,
+                        powerNote: safeText(r.powerNote || r['電力備註']),
+
+                        fiberProgress: parseInt(r.fiberProgress || r['光纖進度'] || 0, 10) || 0,
+                        fiberNote: safeText(r.fiberNote || r['光纖備註']),
+
+                        engProgress: parseInt(r.engProgress || r['工程進度'] || 0, 10) || 0,
+                        engNote: safeText(r.engNote || r['工程備註']),
+
+                        onAirProgress: parseInt(r.onAirProgress || r['開台進度'] || 0, 10) || 0,
+                        onAirNote: safeText(r.onAirNote || r['開台備註']),
+
+                        RU_4G: safeText(r['4G_RU'] || r.RU_4G || r['RU設備'] || r['C-RAN架構'], '無'),
+                        RU_5G: safeText(r['5G_RU'] || r.RU_5G || r['RU設備'] || r['C-RAN架構'], '無'),
+                        config_4G: safeText(r['4G_config'] || r.config_4G || r['組態'], '無'),
+                        config_5G: safeText(r['5G_config'] || r.config_5G || r['組態'], '無'),
+                        power: (r.power || r['電力設備']) ? String(r.power || r['電力設備']).split(',').map(i => i.trim()).filter(Boolean) : [],
+                        power_4G: (r['4G_power'] || r.power_4G) ? String(r['4G_power'] || r.power_4G).split(',').map(i => i.trim()).filter(Boolean) : [],
+                        power_5G: (r['5G_power'] || r.power_5G) ? String(r['5G_power'] || r.power_5G).split(',').map(i => i.trim()).filter(Boolean) : [],
+                        sys_4G: (r['4G_sys'] || r.sys_4G || r['系統設備']) ? String(r['4G_sys'] || r.sys_4G || r['系統設備']).split(',').map(i => i.trim()).filter(Boolean) : [],
+                        sys_5G: (r['5G_sys'] || r.sys_5G || r['系統設備']) ? String(r['5G_sys'] || r.sys_5G || r['系統設備']).split(',').map(i => i.trim()).filter(Boolean) : []
+                    })).filter(s => !isNaN(s.lat) && !isNaN(s.lon));
+                } else {
+                    sitesList = [];
+                }
+
+                buildAllCategories(sitesList);
+
+                const nowStr = new Date().toLocaleTimeString('zh-TW', { hour12: false });
+                statusEl.innerText = `✅ ${sourceLabel} (${nowStr} · 扇形 ${sectorsList.length} / 站台 ${sitesList.length})`;
+                statusEl.style.color = '#1bc5bd';
+
+                applyFilter();
+
+                if (fitMapBounds) {
+                    let allCoords = [...sectorsList.map(s => [s.lat, s.lon]), ...sitesList.map(s => [s.lat, s.lon])];
+                    if (allCoords.length > 0) {
+                        map.fitBounds(L.latLngBounds(allCoords), { padding: [50, 50] });
+                    }
+                }
+            } catch (err) {
+                statusEl.innerText = '❌ 解析 Excel 失敗，請確認檔案格式';
+                statusEl.style.color = '#f87171';
+            }
+        }
+
+        function parseExcelFile(file) {
+            let reader = new FileReader();
+            reader.onload = function(e) {
+                processWorkbookBuffer(e.target.result, `本機載入：${file.name}`, true);
+            };
+            reader.readAsArrayBuffer(file);
+        }
+
+        async function loadRemoteExcel(fitMapBounds = true) {
+            const statusEl = document.getElementById('fileStatus');
+            statusEl.innerText = `⏳ 正在載入 ${REMOTE_EXCEL_FILENAME} ...`;
+            statusEl.style.color = '#9ca3af';
+
+            try {
+                const response = await fetch(`${REMOTE_EXCEL_FILENAME}?t=${Date.now()}`, { cache: 'no-store' });
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}`);
+                }
+                const buffer = await response.arrayBuffer();
+                processWorkbookBuffer(buffer, `已同步：${REMOTE_EXCEL_FILENAME}`, fitMapBounds);
+            } catch (err) {
+                statusEl.innerText = `⚠️ 找不到 ${REMOTE_EXCEL_FILENAME}（可點選本機選檔或拖曳 Excel）`;
+                statusEl.style.color = '#fbbf24';
+            }
+        }
+
+        function createSectorPoints(lat, lon, azimuth, beamwidth, radiusMeters) {
+            let points = [[lat, lon]];
+            let radiusDeg = radiusMeters / 111320;
+            let startAngle = azimuth - beamwidth / 2;
+            let endAngle = azimuth + beamwidth / 2;
+            let step = beamwidth >= 360 ? 10 : 5;
+
+            for (let angle = startAngle; angle <= endAngle; angle += step) {
+                let rad = (angle - 90) * (Math.PI / 180);
+                let pLat = lat + (radiusDeg * Math.sin(-rad));
+                let pLon = lon + (radiusDeg * Math.cos(rad) / Math.cos(lat * Math.PI / 180));
+                points.push([pLat, pLon]);
+            }
+            points.push([lat, lon]);
+            return points;
+        }
+
+        function buildProgressBarsHtml(site) {
+            return `
+                <div class="prog-row num-tabular">
+                    <div class="prog-label"><span>⚡ 電力進度</span><b>${site.powerProgress}%</b></div>
+                    <div class="prog-track"><div class="prog-fill c-power" style="width:${site.powerProgress}%"></div></div>
+                    <div class="prog-note">備註：${site.powerNote || '無'}</div>
+                </div>
+                <div class="prog-row num-tabular">
+                    <div class="prog-label"><span>🌐 光纖進度</span><b>${site.fiberProgress}%</b></div>
+                    <div class="prog-track"><div class="prog-fill c-fiber" style="width:${site.fiberProgress}%"></div></div>
+                    <div class="prog-note">備註：${site.fiberNote || '無'}</div>
+                </div>
+                <div class="prog-row num-tabular">
+                    <div class="prog-label"><span>🛠️ 工程進度</span><b>${site.engProgress}%</b></div>
+                    <div class="prog-track"><div class="prog-fill c-eng" style="width:${site.engProgress}%"></div></div>
+                    <div class="prog-note">備註：${site.engNote || '無'}</div>
+                </div>
+                <div class="prog-row num-tabular">
+                    <div class="prog-label"><span>📡 開台進度</span><b>${site.onAirProgress}%</b></div>
+                    <div class="prog-track"><div class="prog-fill c-onair" style="width:${site.onAirProgress}%"></div></div>
+                    <div class="prog-note">備註：${site.onAirNote || '無'}</div>
+                </div>
+            `;
+        }
+
+        function renderAll(sites, sectors) {
+            sectorLayerGroup.clearLayers();
+            siteLayerGroup.clearLayers();
+
+            sectors.forEach(sec => {
+                let colorObj = getSectorColor(sec.type);
+                let polyPoints = createSectorPoints(sec.lat, sec.lon, sec.center_azimuth, sec.beamwidth, sec.radius_m);
+                let polygon = L.polygon(polyPoints, { color: colorObj.stroke, weight: 1.5, fillColor: colorObj.fill, fillOpacity: 0.42 });
+
+                let sectorPopupHtml = `
+                    <div class="popup-box num-tabular">
+                        <div class="popup-title">
+                            <span>📡 ${sec.name}</span>
+                            <span class="type-badge" style="background:${colorObj.fill}; color:${colorObj.textColor};">${sec.type || '未分類'}</span>
+                        </div>
+                        <div style="font-size:12.5px; line-height:1.75; color:#d1d5db;">
+                            <div><b>中心方位角：</b>${sec.center_azimuth}°</div>
+                            <div><b>波瓣寬度：</b>${sec.beamwidth}°</div>
+                            <div><b>涵蓋半徑：</b>${sec.radius_m} 公尺</div>
+                        </div>
+                    </div>
+                `;
+                polygon.bindPopup(sectorPopupHtml);
+
+                polygon.on('click', () => {
+                    expandDrawerIfCollapsed();
+                    let matchedSite = sitesList.find(s => 
+                        (s.name && sec.name.includes(s.name)) ||
+                        (Math.abs(s.lat - sec.lat) < 0.0001 && Math.abs(s.lon - sec.lon) < 0.0001)
+                    );
+                    if (matchedSite) updateDrawer(matchedSite, sec);
+                    else updateDrawerSectorOnly(sec);
+                });
+
+                sectorLayerGroup.addLayer(polygon);
+            });
+
+            sites.forEach(site => {
+                const pinColor = getSitePinColor(site);
+                let marker = L.marker([site.lat, site.lon], {
+                    icon: createColoredPinIcon(pinColor)
+                });
+                marker.bindPopup(buildSitePopupHtml(site));
+                marker.on('click', () => {
+                    expandDrawerIfCollapsed();
+                    updateDrawer(site, null);
+                });
+                siteLayerGroup.addLayer(marker);
+            });
+
+            document.getElementById('stat-total').innerText = sites.length;
+            document.getElementById('stat-onair').innerText = sites.filter(s => s.onAirProgress === 100).length;
+            document.getElementById('stat-sectors').innerText = sectors.length;
+        }
+
+        function buildSitePopupHtml(site) {
+            const styleSuffix = site.typec ? `<span class="site-style-tag">(${site.typec})</span>` : '';
+            return `
+                <div class="popup-box">
+                    <div class="popup-title">
+                        <span>📍 ${site.name}${styleSuffix}</span>
+                        <span style="font-size:12px; color:#9ca3af;">${site.id}</span>
+                    </div>
+                    ${buildProgressBarsHtml(site)}
+                </div>
+            `;
+        }
+
+        function updateDrawer(site, clickedSector) {
+            let colorObj = clickedSector ? getSectorColor(clickedSector.type) : null;
+            let clickedBanner = clickedSector ? `
+                <div class="num-tabular" style="background:#1e1e2d; border-left:4px solid ${colorObj.fill}; padding:8px 11px; border-radius:5px; margin-bottom:12px; font-size:12px; line-height:1.5;">
+                    <div style="font-weight:700; color:#fff;">🎯 選取扇區：${clickedSector.name} (${clickedSector.type || '未分類'})</div>
+                    <div style="color:#a1a5b7; margin-top:2px;">方位角 ${clickedSector.center_azimuth}° · 寬度 ${clickedSector.beamwidth}° · 半徑 ${clickedSector.radius_m}m</div>
+                </div>
+            ` : '';
+
+            const styleSuffix = site.typec ? `<span class="site-style-tag">(${site.typec})</span>` : '';
+            const ownerColor = (categoryColorMaps.owner && categoryColorMaps.owner[safeText(site.owner, '未指派')]) || DEFAULT_BLUE_COLOR;
+
+            document.getElementById('drawerContent').innerHTML = `
+                ${clickedBanner}
+                <div class="site-heading-row">
+                    <div class="site-title">${site.name}${styleSuffix}</div>
+                    <span class="site-ran-badge">${site.id || '未指定'}</span>
+                </div>
+                <div class="site-owner">
+                    <span class="legend-dot" style="background:${ownerColor};"></span>
+                    <span>👤 <b>負責人：</b><span style="color:#f3f4f6;">${site.owner}</span></span>
+                </div>
+                
+                <div class="config-box">
+                    <div class="section-heading" style="color:#e2e8f0;">📶 組態</div>
+                    <div><b>4G：</b><span class="detail-val">${site.config_4G}</span></div>
+                    <div><b>5G：</b><span class="detail-val">${site.config_5G}</span></div>
+                </div>
+                
+                <div class="cran-box">
+                    <div class="section-heading" style="color:#93c5fd;">🏗️ RU 設備</div>
+                    <div><b>4G：</b><span class="detail-val">${site.RU_4G}</span></div>
+                    <div><b>5G：</b><span class="detail-val">${site.RU_5G}</span></div>
+                </div>
+                
+                <div class="power-box">
+                    <div class="section-heading" style="color:#fda4af;">⚡ 電力設備</div>
+                    <div><b>來源：</b><span class="detail-val">${formatMultiText(site.power)}</span></div>
+                    <div><b>4G：</b><span class="detail-val">${formatMultiText(site.power_4G)}</span></div>
+                    <div><b>5G：</b><span class="detail-val">${formatMultiText(site.power_5G)}</span></div>
+                </div>
+                
+                <div class="sys-box">
+                    <div class="section-heading" style="color:#5eead4;">💻 系統設備</div>
+                    <div><b>4G：</b><span class="detail-val">${formatMultiText(site.sys_4G)}</span></div>
+                    <div><b>5G：</b><span class="detail-val">${formatMultiText(site.sys_5G)}</span></div>
+                </div>
+            `;
+        }
+
+        function updateDrawerSectorOnly(sec) {
+            let colorObj = getSectorColor(sec.type);
+            document.getElementById('drawerContent').innerHTML = `
+                <div class="site-heading-row">
+                    <div class="site-title">📡 ${sec.name}</div>
+                    <span class="type-badge" style="background:${colorObj.fill}; color:${colorObj.textColor};">${sec.type || '未分類'}</span>
+                </div>
+                <div class="config-box num-tabular" style="padding:12px; font-size:13px; line-height:1.8;">
+                    <div><b>中心方位角：</b><span class="detail-val">${sec.center_azimuth}°</span></div>
+                    <div><b>波瓣寬度：</b><span class="detail-val">${sec.beamwidth}°</span></div>
+                    <div><b>涵蓋半徑：</b><span class="detail-val">${sec.radius_m} 公尺</span></div>
+                </div>
+            `;
+        }
+
+        // 網頁載入完成時自動讀取同目錄的 sites_data.xlsx
+        window.addEventListener('DOMContentLoaded', () => {
+            loadRemoteExcel(true);
+        });
+    </script>
+</body>
+</html>
